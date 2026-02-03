@@ -110,3 +110,37 @@ class DeprecatedRunInfoStore:
                 f"modified (run_id: {run_id})."
             )
         self.run_infos[run_id].context = context
+
+    def clear_run(self, run_id: int) -> None:
+        """Clear context for a specific run to free memory.
+
+        This method removes the context associated with a specific run_id.
+        Should be called after a run has completed successfully and its
+        context is no longer needed. This helps prevent memory leaks in
+        long-running simulations with many runs.
+
+        Parameters
+        ----------
+        run_id : int
+            The run_id whose context should be removed.
+        """
+        if run_id in self.run_infos:
+            del self.run_infos[run_id]
+
+    def clear_all_runs(self) -> None:
+        """Clear all run contexts to free memory.
+
+        This method removes all stored contexts. Should be called during
+        cleanup/shutdown to ensure all memory is released.
+        """
+        self.run_infos.clear()
+
+    def get_run_ids(self) -> list[int]:
+        """Return list of all registered run IDs.
+
+        Returns
+        -------
+        list[int]
+            List of run_ids that have registered contexts.
+        """
+        return list(self.run_infos.keys())

@@ -294,10 +294,23 @@ class VirtualClientEngineActorPool(ActorPool):
             ERROR, "The VirtualClient %s got result from client %s", cid, res_cid
         )
 
-        # Reset mapping
-        self._reset_cid_to_future_dict(cid)
+        # Clean up: Remove the cid entry entirely to prevent memory leak
+        # This is safe because the result has been successfully fetched
+        self._cleanup_cid_future(cid)
 
         return out_mssg, updated_context
+
+    def _cleanup_cid_future(self, cid: str) -> None:
+        """Remove cid entry from _cid_to_future to prevent memory leaks.
+
+        This should be called after successfully fetching results for a client.
+        The entry is completely removed rather than just reset to None to ensure
+        the dictionary doesn't grow unboundedly with unique client IDs.
+        """
+        if cid in self._cid_to_future:
+            # Explicitly delete the future reference to help Ray's garbage collection
+            self._cid_to_future[cid]["future"] = None
+            del self._cid_to_future[cid]
 
     def _flag_actor_for_removal(self, actor_id_hex: str) -> None:
         """Flag actor that should be removed from pool."""
@@ -399,6 +412,28 @@ class VirtualClientEngineActorPool(ActorPool):
         # Return both result from tasks and (potentially) updated run context
         return self._fetch_future_result(cid)
 
+    def terminate_all_actors(self) -> None:
+        """Terminate all actors in pool and clean up tracking state.
+
+        This method terminates all idle actors in the pool and clears internal
+        tracking dictionaries to prevent memory leaks. Should be called during
+        shutdown.
+        """
+        with self.lock:
+            # Terminate idle actors
+            num_terminated = 0
+            while self._idle_actors:
+                actor = self._idle_actors.pop()
+                actor.terminate.remote()  # type: ignore
+                num_terminated += 1
+
+            # Clear tracking dictionaries to release memory
+            self._cid_to_future.clear()
+            self.actor_to_remove.clear()
+            self._future_to_actor.clear()
+
+            log(DEBUG, "Terminated %i actors and cleared tracking state", num_terminated)
+
 
 class BasicActorPool:
     """A basic actor pool."""
@@ -443,13 +478,33 @@ class BasicActorPool:
         self.num_actors += num_actors
 
     def terminate_all_actors(self) -> None:
-        """Terminate actors in pool."""
+        """Terminate actors in pool and clean up tracking state.
+
+        This method terminates all actors in the pool (both idle and those with
+        pending futures) and clears internal tracking dictionaries to prevent
+        memory leaks.
+        """
         num_terminated = 0
+
+        # Terminate idle actors
         for actor in self.pool:
             actor.terminate.remote()  # type: ignore
             num_terminated += 1
 
-        log(DEBUG, "Terminated %i actors", num_terminated)
+        # Terminate actors that still have pending work
+        for actor in self._future_to_actor.values():
+            try:
+                actor.terminate.remote()  # type: ignore
+                num_terminated += 1
+            except Exception:  # pylint: disable=broad-exception-caught
+                # Actor may already be terminated
+                pass
+
+        # Clear pool and tracking dictionaries to release memory
+        self.pool.clear()
+        self._future_to_actor.clear()
+
+        log(DEBUG, "Terminated %i actors and cleared tracking state", num_terminated)
 
     def submit(
         self, actor_fn: Any, job: tuple[ClientAppFn, Message, str, Context]

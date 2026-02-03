@@ -210,3 +210,16 @@ class RayActorClientProxy(ClientProxy):
     ) -> common.DisconnectRes:
         """Disconnect and (optionally) reconnect later."""
         return common.DisconnectRes(reason="")  # Nothing to do here (yet)
+
+    def cleanup(self, run_id: int | None = None) -> None:
+        """Clean up proxy state to prevent memory leaks.
+
+        Parameters
+        ----------
+        run_id : int | None
+            If provided, only clear the specific run. If None, clear all runs.
+        """
+        if run_id is not None:
+            self.proxy_state.clear_run(run_id)
+        else:
+            self.proxy_state.clear_all_runs()

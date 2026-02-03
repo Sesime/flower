@@ -399,6 +399,15 @@ def start_simulation(
     finally:
         # Stop time monitoring resources in cluster
         f_stop.set()
+
+        # Clean up client proxies to prevent memory leaks
+        for client in initialized_server.client_manager().all().values():
+            if isinstance(client, RayActorClientProxy):
+                client.cleanup()
+
+        # Terminate all actors in the pool and clean up tracking state
+        pool.terminate_all_actors()
+
         event(EventType.START_SIMULATION_LEAVE)
 
     return hist

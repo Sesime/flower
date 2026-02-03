@@ -101,6 +101,26 @@ def _register_node_info_stores(
     return node_info_store
 
 
+def _cleanup_node_info_stores(
+    node_info_stores: dict[int, DeprecatedRunInfoStore],
+    run_id: int | None = None,
+) -> None:
+    """Clean up node info stores to prevent memory leaks.
+
+    Parameters
+    ----------
+    node_info_stores : dict[int, DeprecatedRunInfoStore]
+        Dictionary mapping node_id to DeprecatedRunInfoStore.
+    run_id : int | None
+        If provided, only clear the specific run. If None, clear all runs.
+    """
+    for store in node_info_stores.values():
+        if run_id is not None:
+            store.clear_run(run_id)
+        else:
+            store.clear_all_runs()
+
+
 # pylint: disable=too-many-arguments,too-many-locals
 def worker(
     messageins_queue: Queue[Message],
@@ -259,6 +279,9 @@ def run_api(
     finally:
         # Manually trigger stopping event
         f_stop.set()
+
+        # Clean up node info stores to prevent memory leaks
+        _cleanup_node_info_stores(node_info_stores)
 
         # Terminate backend
         if backend is not None:
